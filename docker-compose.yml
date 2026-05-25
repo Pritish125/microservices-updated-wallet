@@ -1,0 +1,77 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: wallet_postgres
+    environment:
+      POSTGRES_USER: walletuser
+      POSTGRES_PASSWORD: walletpass
+      POSTGRES_DB: walletdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U walletuser -d walletdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  wallet-service:
+    build: ./wallet-service
+    container_name: wallet_service
+    ports:
+      - "8001:8001"
+    environment:
+      DATABASE_URL: postgresql://walletuser:walletpass@postgres:5432/walletdb
+      SERVICE_NAME: wallet-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  transaction-service:
+    build: ./transaction-service
+    container_name: transaction_service
+    ports:
+      - "8002:8002"
+    environment:
+      DATABASE_URL: postgresql://walletuser:walletpass@postgres:5432/walletdb
+      WALLET_SERVICE_URL: http://wallet-service:8001
+      SERVICE_NAME: transaction-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      wallet-service:
+        condition: service_started
+    restart: unless-stopped
+
+  api-gateway:
+    build: ./api-gateway
+    container_name: api_gateway
+    ports:
+      - "8000:8000"
+    environment:
+      WALLET_SERVICE_URL: http://wallet-service:8001
+      TRANSACTION_SERVICE_URL: http://transaction-service:8002
+    depends_on:
+      - wallet-service
+      - transaction-service
+    restart: unless-stopped
+
+  streamlit-ui:
+    build: ./streamlit-ui
+    container_name: streamlit_ui
+    ports:
+      - "8501:8501"
+    environment:
+      API_GATEWAY_URL: http://api-gateway:8000
+    depends_on:
+      - api-gateway
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
